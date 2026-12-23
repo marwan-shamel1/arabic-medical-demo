@@ -59,10 +59,12 @@ def load_model():
 
 def generate(tok, model, question):
     msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
-    ids = tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors="pt")
+    enc = tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors="pt")
+    input_ids = enc["input_ids"] if hasattr(enc, "keys") else enc
     with torch.no_grad():
         out = model.generate(
-            ids,
+            input_ids,
+            attention_mask=torch.ones_like(input_ids),
             max_new_tokens=200,
             do_sample=True,
             temperature=0.7,
@@ -70,7 +72,7 @@ def generate(tok, model, question):
             repetition_penalty=1.1,
             pad_token_id=tok.eos_token_id,
         )
-    return tok.decode(out[0][ids.shape[1]:], skip_special_tokens=True).strip()
+    return tok.decode(out[0][input_ids.shape[1]:], skip_special_tokens=True).strip()
 
 
 with st.spinner("جاري تحميل الموديل... أول تحميل ياخد شوية وقت"):
