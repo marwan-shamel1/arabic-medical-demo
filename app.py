@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
-"""Arabic medical information demo: Qwen2.5-1.5B-Instruct + QLoRA adapter, 4-bit CPU inference."""
-import gc
+"""Arabic medical information demo: Qwen2.5-1.5B-Instruct + LoRA adapter, merged GGUF Q4_K_M on CPU."""
+import os
 
-import torch
 import streamlit as st
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
-from peft import PeftModel
+from huggingface_hub import hf_hub_download
+from llama_cpp import Llama
 
-BASE = "Qwen/Qwen2.5-1.5B-Instruct"
-ADAPTER = "marwan-shamel1/arabic-medical-qwen2.5-1.5b-lora"
+REPO = "marwan-shamel1/arabic-medical-qwen2.5-1.5b-gguf"
+FILE = "med-q4km.gguf"
 
 SYSTEM = (
     "أنت مساعد طبي بالعربية. المستخدم يوصف أعراضه، وأحيانًا بالمصري، وأنت ترد بعربية واضحة ومبسطة.\n"
@@ -44,72 +43,35 @@ st.caption("اكتب الأعراض أو السؤال (مصري أو فصحى)،
 
 @st.cache_resource(show_spinner=False)
 def load_model():
-    tok = AutoTokenizer.from_pretrained(BASE)
-    bnb = BitsAndBytesConfig(
-        load_in_4bit=True,
-        bnb_4bit_quant_type="nf4",
-        bnb_4bit_use_double_quant=True,
-        bnb_4bit_compute_dtype=torch.float32,
-    )
-    model = AutoModelForCausalLM.from_pretrained(
-        BASE,
-        quantization_config=bnb,
-        device_map={"": "cpu"},
-        low_cpu_mem_usage=True,
-    )
-    model = PeftModel.from_pretrained(model, ADAPTER)
-    model.eval()
-
-    # The adapter repo's tokenizer does not always carry the special tokens, so pin them
-    # explicitly from the base config and never hand generate() a None id.
-    eos_id = tok.eos_token_id
-    if eos_id is None:
-        eos_id = getattr(model.config, "eos_token_id", None)
-    if tok.pad_token_id is None and eos_id is not None:
-        tok.pad_token_id = eos_id
-    gen_cfg = model.generation_config
-    if eos_id is not None:
-        gen_cfg.eos_token_id = eos_id
-    if tok.pad_token_id is not None:
-        gen_cfg.pad_token_id = tok.pad_token_id
-    gc.collect()
-    return tok, model
+    path = hf_hub_download(repo_id=REPO, filename=FILE)
+    return Llama(model_path=path, n_ctx=1024, n_threads=2, n_batch=128, verbose=False)
 
 
-def generate(tok, model, question):
-    msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
-    enc = tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors="pt")
-    input_ids = enc["input_ids"] if hasattr(enc, "keys") else enc
-    kwargs = dict(
-        attention_mask=torch.ones_like(input_ids),
-        max_new_tokens=200,
-        do_sample=True,
+def generate(llm, question):
+    out = llm.create_chat_completion(
+        messages=[{"role": "system", "content": SYSTEM},
+                  {"role": "user", "content": question}],
+        max_tokens=150,
         temperature=0.7,
         top_p=0.9,
-        repetition_penalty=1.1,
+        repeat_penalty=1.1,
     )
-    pad_id = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
-    if pad_id is not None:
-        kwargs["pad_token_id"] = pad_id
-    with torch.no_grad():
-        out = model.generate(input_ids, **kwargs)
-    return tok.decode(out[0][input_ids.shape[1]:], skip_special_tokens=True).strip()
+    return out["choices"][0]["message"]["content"].strip()
 
 
 with st.spinner("جاري تحميل الموديل... أول تحميل ياخد شوية وقت"):
-    tok, model = load_model()
+    llm = load_model()
 
 question = st.text_area("الأعراض أو السؤال", placeholder="مثال: عندي صداع من يومين ودوخة لما أقف")
 go = st.button("اسأل", type="primary", use_container_width=True)
 
 if go and question.strip():
-    with st.spinner("بفكر... الرد بياخد من دقيقة لدقيقتين على المعالج"):
-        text = generate(tok, model, question.strip())
+    with st.spinner("بفكر..."):
+        text = generate(llm, question.strip())
     st.markdown(f'<div class="answer">{text}</div>', unsafe_allow_html=True)
 elif go:
     st.info("اكتب الأعراض أو السؤال الأول.")
 
 st.markdown("---")
 st.caption("هذه معلومات عامة وليست تشخيصًا، ولا تغني عن زيارة الطبيب. "
-           "الموديل صغير (1.5B) ومدرَّب على بيانات عامة، وأداؤه على المعالج فقط أبطأ من المعتاد. "
-           "مشروع تعليمي، ولم يراجعه طبيب.")
+           "الموديل صغير (1.5B) ومدرَّب على بيانات عامة. مشروع تعليمي، ولم يراجعه طبيب.")
