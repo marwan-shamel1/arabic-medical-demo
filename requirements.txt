@@ -1,7 +1,4 @@
-streamlit
-torch
-transformers
-peft
-accelerate
-bitsandbytes
-sentencepiece
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+streamlit==1.38.0
+llama-cpp-python
+huggingface_hub
