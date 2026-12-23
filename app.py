@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """Arabic medical information demo: Qwen2.5-1.5B-Instruct + QLoRA adapter, 4-bit CPU inference."""
+import gc
+
 import torch
 import streamlit as st
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
@@ -47,10 +49,14 @@ def load_model():
         load_in_4bit=True,
         bnb_4bit_quant_type="nf4",
         bnb_4bit_use_double_quant=True,
-        bnb_4bit_compute_dtype=torch.float32,
+        bnb_4bit_compute_dtype=torch.bfloat16,
     )
     model = AutoModelForCausalLM.from_pretrained(
-        BASE, quantization_config=bnb, device_map={"": "cpu"}, low_cpu_mem_usage=True
+        BASE,
+        quantization_config=bnb,
+        torch_dtype=torch.bfloat16,
+        device_map={"": "cpu"},
+        low_cpu_mem_usage=True,
     )
     model = PeftModel.from_pretrained(model, ADAPTER)
     model.eval()
@@ -67,6 +73,7 @@ def load_model():
         gen_cfg.eos_token_id = eos_id
     if tok.pad_token_id is not None:
         gen_cfg.pad_token_id = tok.pad_token_id
+    gc.collect()
     return tok, model
 
 
